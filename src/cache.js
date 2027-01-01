@@ -2,31 +2,15 @@ const cache = new Map();
 const inFlight = new Map();
 
 export async function cachedJson(key, fetcher, { ttlMs, staleTtlMs = ttlMs } = {}) {
-    const now = Date.now();
-    const existing = cache.get(key);
-
-    if (existing && now < existing.expiresAt) {
-        return {
-            value: existing.value,
-            cache: "hit"
-        };
-    }
-
-    if (inFlight.has(key)) {
-        return {
-            value: await inFlight.get(key),
-            cache: "deduped"
-        };
-    }
-
-    const promise = (async () => {
+    async function refresh() {
         try {
             const value = await fetcher();
+            const fetchedAt = Date.now();
 
             cache.set(key, {
                 value,
-                expiresAt: Date.now() + ttlMs,
-                staleUntil: Date.now() + staleTtlMs
+                expiresAt: fetchedAt + ttlMs,
+                staleUntil: fetchedAt + staleTtlMs
             });
 
             return value;
@@ -37,17 +21,25 @@ export async function cachedJson(key, fetcher, { ttlMs, staleTtlMs = ttlMs } = {
             }
 
             throw err;
-        } finally {
-            inFlight.delete(key);
         }
-    })();
+    }
 
+    const now = Date.now();
+
+    const existing = cache.get(key);
+    if (existing && now < existing.expiresAt) {
+        return { value: existing.value, cache: "hit" };
+    }
+
+    const pending = inFlight.get(key);
+    if (pending) {
+        return { value: await pending, cache: "deduped" };
+    }
+
+    const promise = refresh.finally(() => inFlight.delete(key));
     inFlight.set(key, promise);
 
-    return {
-        value: await promise,
-        cache: existing ? "refreshed" : "miss"
-    };
+    return { value: await promise, cache: existing ? "refreshed" : "miss" };
 }
 
 export function clearCache() {
