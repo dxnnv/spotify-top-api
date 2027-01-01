@@ -7,19 +7,85 @@ import { readTokenData, writeTokenData } from "./token-store.js";
 export const router = express.Router();
 
 function requireAccessKey(req, res, next) {
-    if (!config.accessKey) return next();
-
-    const provided = req.header("x-access-key");
-    if (provided !== config.accessKey) {
-        return res.status(401).json({ error: "Unauthorized" });
-    }
-
-    next();
+    return !config.accessKey || req.header("x-access-key") === config.accessKey
+        ? next()
+        : res.status(401).json({ error: "Unauthorized" });
 }
 
 function withCacheHeaders(res, cacheStatus) {
     res.setHeader("x-cache", cacheStatus);
     res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=600");
+}
+
+function topItemHandler(type, format) {
+    async function fetchItem() {
+        const data = await spotifyGet(`/me/top/${type}s`, {
+            time_range: "short_term",
+            limit: "1"
+        });
+
+        return format(data.items?.[0]);
+    }
+
+    return async (_req, res) => {
+        try {
+            const { value, cache } = await cachedJson(`top-${type}-short-term`, fetchItem, {
+                ttlMs: config.cacheTtlMs,
+                staleTtlMs: config.staleTtlMs
+            });
+
+            withCacheHeaders(res, cache);
+            res.json(value);
+        } catch (err) {
+            console.error(err);
+            res.status(500).json({ error: String(err.message ?? err) });
+        }
+    };
+}
+
+function formatArtist(artist) {
+    if (!artist) {
+        return {
+            name: "",
+            url: "",
+            image: ""
+        };
+    }
+
+    return {
+        name: artist.name,
+        url: artist.external_urls?.spotify ?? "",
+        image: artist.images?.[0]?.url ?? "",
+        spotifyId: artist.id,
+        genres: artist.genres ?? [],
+        popularity: artist.popularity,
+        fetchedAt: new Date().toISOString()
+    };
+}
+
+function formatTrack(track) {
+    if (!track) {
+        return {
+            name: "",
+            artist: "",
+            display: "",
+            url: "",
+            image: ""
+        };
+    }
+
+    const artist = track.artists?.[0]?.name ?? "";
+
+    return {
+        name: track.name,
+        artist,
+        display: artist ? `${track.name} — ${artist}` : track.name,
+        url: track.external_urls?.spotify ?? "",
+        image: track.album?.images?.[0]?.url ?? "",
+        spotifyId: track.id,
+        popularity: track.popularity,
+        fetchedAt: new Date().toISOString()
+    };
 }
 
 router.get("/", requireAccessKey, (_req, res) => {
@@ -69,105 +135,11 @@ router.get("/health", async (_req, res) => {
 
     res.json({
         ok: true,
-        spotifyAuthorized: Boolean(tokenData?.refresh_token),
+        spotifyAuthorized: !!tokenData?.refresh_token,
         tokenExpiresAt: tokenData?.expires_at ? new Date(tokenData.expires_at).toISOString() : null,
         authorizedAt: tokenData?.authorized_at ? new Date(tokenData.authorized_at).toISOString() : null
     });
 });
 
-router.get("/api/top/artist", async (_req, res) => {
-    try {
-        const { value, cache } = await cachedJson(
-            "top-artist-short-term",
-            async () => {
-                const data = await spotifyGet("/me/top/artists", {
-                    time_range: "short_term",
-                    limit: "1"
-                });
-
-                const artist = data.items?.[0];
-
-                if (!artist) {
-                    return {
-                        name: "",
-                        url: "",
-                        image: ""
-                    };
-                }
-
-                return {
-                    name: artist.name,
-                    url: artist.external_urls?.spotify ?? "",
-                    image: artist.images?.[0]?.url ?? "",
-                    spotifyId: artist.id,
-                    genres: artist.genres ?? [],
-                    popularity: artist.popularity,
-                    fetchedAt: new Date().toISOString()
-                };
-            },
-            {
-                ttlMs: config.cacheTtlMs,
-                staleTtlMs: config.staleTtlMs
-            }
-        );
-
-        withCacheHeaders(res, cache);
-        res.json(value);
-    } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            error: String(err.message ?? err)
-        });
-    }
-});
-
-router.get("/api/top/track", async (_req, res) => {
-    try {
-        const { value, cache } = await cachedJson(
-            "top-track-short-term",
-            async () => {
-                const data = await spotifyGet("/me/top/tracks", {
-                    time_range: "short_term",
-                    limit: "1"
-                });
-
-                const track = data.items?.[0];
-
-                if (!track) {
-                    return {
-                        name: "",
-                        artist: "",
-                        display: "",
-                        url: "",
-                        image: ""
-                    };
-                }
-
-                const artist = track.artists?.[0]?.name ?? "";
-
-                return {
-                    name: track.name,
-                    artist,
-                    display: artist ? `${track.name} — ${artist}` : track.name,
-                    url: track.external_urls?.spotify ?? "",
-                    image: track.album?.images?.[0]?.url ?? "",
-                    spotifyId: track.id,
-                    popularity: track.popularity,
-                    fetchedAt: new Date().toISOString()
-                };
-            },
-            {
-                ttlMs: config.cacheTtlMs,
-                staleTtlMs: config.staleTtlMs
-            }
-        );
-
-        withCacheHeaders(res, cache);
-        res.json(value);
-    } catch (err) {
-        console.error(err);
-        res.status(500).json({
-            error: String(err.message ?? err)
-        });
-    }
-});
+router.get("/api/top/artist", topItemHandler("artist", formatArtist));
+router.get("/api/top/track", topItemHandler("track", formatTrack));
