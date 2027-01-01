@@ -1,8 +1,8 @@
 import express from "express";
-import { config } from "./config.js";
 import { cachedJson } from "./cache.js";
-import { readTokenData, writeTokenData } from "./token-store.js";
+import { config } from "./config.js";
 import { buildSpotifyAuthorizeUrl, exchangeCodeForTokens, spotifyGet } from "./spotify-client.js";
+import { readTokenData, writeTokenData } from "./token-store.js";
 
 export const router = express.Router();
 
