@@ -22,7 +22,7 @@ function withCacheHeaders(res, cacheStatus) {
     res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=600");
 }
 
-router.get("/", (_req, res) => {
+router.get("/", requireAccessKey, (_req, res) => {
     res.type("text").send(
         [
             "spotify-top-api",
@@ -38,11 +38,11 @@ router.get("/", (_req, res) => {
     );
 });
 
-router.get("/login", (_req, res) => {
+router.get("/login", requireAccessKey, (_req, res) => {
     res.redirect(buildSpotifyAuthorizeUrl());
 });
 
-router.get("/callback", async (req, res) => {
+router.get("/callback", requireAccessKey, async (req, res) => {
     try {
         const { code, error } = req.query;
 
@@ -75,7 +75,7 @@ router.get("/health", async (_req, res) => {
     });
 });
 
-router.get("/api/top/artist", requireAccessKey, async (_req, res) => {
+router.get("/api/top/artist", async (_req, res) => {
     try {
         const { value, cache } = await cachedJson(
             "top-artist-short-term",
@@ -121,7 +121,7 @@ router.get("/api/top/artist", requireAccessKey, async (_req, res) => {
     }
 });
 
-router.get("/api/top/track", requireAccessKey, async (_req, res) => {
+router.get("/api/top/track", async (_req, res) => {
     try {
         const { value, cache } = await cachedJson(
             "top-track-short-term",
