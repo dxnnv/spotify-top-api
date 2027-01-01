@@ -13,8 +13,6 @@ export async function writeTokenData(data) {
     await fs.writeFile(config.tokenFile, JSON.stringify(data, null, 2));
 }
 
-export async function clearTokenData() {
-    try {
-        await fs.rm(config.tokenFile);
-    } catch {}
+export function clearTokenData() {
+    return fs.rm(config.tokenFile, { force: true });
 }
